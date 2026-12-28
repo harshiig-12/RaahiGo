@@ -53,4 +53,4 @@ Post your upcoming trip plan with open slots, browse other travelers' proposals 
 <div align="center">
   Made with ❤️ by <a href="https://github.com/harshiig-12">Harshal Garg</a>
 </div>
->>>>>>> 77c02c7a6de54d6f3bc9fb17c8f384101098d67c
+
