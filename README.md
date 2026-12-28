@@ -42,10 +42,10 @@ Post your upcoming trip plan with open slots, browse other travelers' proposals 
 
 ## Tech Stack
 
-* **Frontend:** React / HTML, CSS, JavaScript *(update to match your exact framework)*
+* **Frontend:** React / HTML, CSS, JavaScript 
 * **Backend & Database:** Firebase (Authentication, Cloud Firestore)
 * **Media Storage:** Firebase Storage (profile photos)
-* **Hosting:** Firebase Hosting / Vercel *(planned)*
+* **Hosting:** Firebase Hosting 
 
 ---
 
