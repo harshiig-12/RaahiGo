@@ -1,11 +1,9 @@
-
 import { useEffect, useState } from "react";
 import {
   BrowserRouter,
   Routes,
   Route,
-  Navigate,
-  Link
+  Navigate
 } from "react-router-dom";
 
 import { useAuth } from "./context/AuthContext";
@@ -16,30 +14,13 @@ import Register from "./pages/Register";
 import CreateProfile from "./pages/CreateProfile";
 import Profile from "./pages/Profile";
 import EditProfile from "./pages/EditProfile";
+import CreateTrip from "./pages/CreateTrip";
+import Explore from "./pages/Explore";
+import TripDetails from "./pages/TripDetails";
+import EditTrip from "./pages/EditTrip";
+import MyTrips from "./pages/MyTrips";
 
-// Explore page
-function Explore() {
-  const { currentUser, logout } = useAuth();
-
-  return (
-    <div style={{ padding: "40px", textAlign: "center" }}>
-      <h1>Welcome to RaahiGo!</h1>
-      <p>Your profile is complete.</p>
-
-      <p>Email: {currentUser?.email}</p>
-
-      <div style={{ display: "flex", justifyContent: "center", gap: "12px" }}>
-        <Link to="/profile">
-          <button type="button">View My Profile</button>
-        </Link>
-
-        <button onClick={logout}>Logout</button>
-      </div>
-    </div>
-  );
-}
-
-// Check whether the user has completed their profile
+// Check whether the user has completed their profile.
 function ProfileGuard({ children, requireIncomplete = false }) {
   const { currentUser } = useAuth();
   const [status, setStatus] = useState("checking");
@@ -93,7 +74,7 @@ function ProfileGuard({ children, requireIncomplete = false }) {
   return children;
 }
 
-// Application routes
+// Application routes.
 function AppRoutes() {
   const { currentUser, loading } = useAuth();
 
@@ -111,18 +92,22 @@ function AppRoutes() {
       <Route
         path="/login"
         element={
-          currentUser
-            ? <Navigate to="/explore" replace />
-            : <Login />
+          currentUser ? (
+            <Navigate to="/explore" replace />
+          ) : (
+            <Login />
+          )
         }
       />
 
       <Route
         path="/register"
         element={
-          currentUser
-            ? <Navigate to="/explore" replace />
-            : <Register />
+          currentUser ? (
+            <Navigate to="/explore" replace />
+          ) : (
+            <Register />
+          )
         }
       />
 
@@ -179,6 +164,58 @@ function AppRoutes() {
       />
 
       <Route
+        path="/create-trip"
+        element={
+          currentUser ? (
+            <ProfileGuard>
+              <CreateTrip />
+            </ProfileGuard>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+
+      <Route
+        path="/my-trips"
+        element={
+          currentUser ? (
+            <ProfileGuard>
+              <MyTrips />
+            </ProfileGuard>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+
+      <Route
+        path="/trips/:tripId"
+        element={
+          currentUser ? (
+            <ProfileGuard>
+              <TripDetails />
+            </ProfileGuard>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+
+      <Route
+        path="/trips/:tripId/edit"
+        element={
+          currentUser ? (
+            <ProfileGuard>
+              <EditTrip />
+            </ProfileGuard>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+
+      <Route
         path="*"
         element={<Navigate to="/" replace />}
       />
@@ -186,7 +223,7 @@ function AppRoutes() {
   );
 }
 
-// Main App
+// Main App.
 export default function App() {
   return (
     <BrowserRouter>
