@@ -38,6 +38,7 @@ export async function createTrip(user, profile, tripData) {
   return docRef.id;
 }
 
+// Listen to all trips.
 export function listenToTrips(callback, onError) {
   const tripsQuery = query(
     collection(db, "trips"),
@@ -58,6 +59,7 @@ export function listenToTrips(callback, onError) {
   );
 }
 
+// Get one trip.
 export async function getTrip(tripId) {
   const tripRef = doc(db, "trips", tripId);
   const tripSnap = await getDoc(tripRef);
@@ -70,6 +72,7 @@ export async function getTrip(tripId) {
   };
 }
 
+// Update a trip.
 export async function updateTrip(tripId, userId, tripData) {
   const tripRef = doc(db, "trips", tripId);
   const tripSnap = await getDoc(tripRef);
@@ -94,6 +97,7 @@ export async function updateTrip(tripId, userId, tripData) {
   });
 }
 
+// Listen to trips created by the user.
 export function listenToMyTrips(userId, callback, onError) {
   const myTripsQuery = query(
     collection(db, "trips"),
@@ -118,6 +122,58 @@ export function listenToMyTrips(userId, callback, onError) {
     },
     onError
   );
+}
+
+// Listen to trips the user has been accepted into.
+export function listenToJoinedTrips(userId, callback, onError) {
+  const membershipsQuery = query(
+    collection(db, "tripMembers"),
+    where("userId", "==", userId)
+  );
+
+  let active = true;
+  let latestMemberships = [];
+  let requestVersion = 0;
+
+  const unsubscribe = onSnapshot(
+    membershipsQuery,
+    async (snapshot) => {
+      latestMemberships = snapshot.docs.map((document) => ({
+        id: document.id,
+        ...document.data()
+      }));
+
+      const currentVersion = ++requestVersion;
+
+      try {
+        const tripResults = await Promise.all(
+          latestMemberships.map((membership) =>
+            getTrip(membership.tripId)
+          )
+        );
+
+        if (!active || currentVersion !== requestVersion) return;
+
+        const joinedTrips = tripResults
+          .filter(Boolean)
+          .filter((trip) => trip.creatorId !== userId);
+
+        joinedTrips.sort((a, b) =>
+          a.startDate.localeCompare(b.startDate)
+        );
+
+        callback(joinedTrips);
+      } catch (error) {
+        if (active) onError?.(error);
+      }
+    },
+    onError
+  );
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
 }
 
 // Submit a join request.
@@ -155,6 +211,7 @@ export async function submitTripRequest(user, profile, trip) {
   return requestId;
 }
 
+// Get the current user's request.
 export async function getMyTripRequest(tripId, userId) {
   const requestId = `${tripId}_${userId}`;
   const requestRef = doc(db, "tripRequests", requestId);
@@ -168,6 +225,7 @@ export async function getMyTripRequest(tripId, userId) {
   };
 }
 
+// Listen to incoming requests.
 export function listenToTripRequests(tripId, callback, onError) {
   const requestsQuery = query(
     collection(db, "tripRequests"),
@@ -188,7 +246,7 @@ export function listenToTripRequests(tripId, callback, onError) {
   );
 }
 
-// Listen to confirmed members.
+// Listen to confirmed trip members.
 export function listenToTripMembers(tripId, callback, onError) {
   const membersQuery = query(
     collection(db, "tripMembers"),
@@ -209,7 +267,7 @@ export function listenToTripMembers(tripId, callback, onError) {
   );
 }
 
-// Accept a request using an atomic Firestore transaction.
+// Accept a request using an atomic transaction.
 export async function acceptTripRequest(tripId, requestId, creatorId) {
   const tripRef = doc(db, "trips", tripId);
   const requestRef = doc(db, "tripRequests", requestId);
@@ -275,10 +333,10 @@ export async function acceptTripRequest(tripId, requestId, creatorId) {
     });
 
     transaction.update(tripRef, {
-  confirmedMemberCount: memberCount + 1,
-  lastAcceptedUserId: request.requesterId,
-  updatedAt: serverTimestamp()
-});
+      confirmedMemberCount: memberCount + 1,
+      lastAcceptedUserId: request.requesterId,
+      updatedAt: serverTimestamp()
+    });
   });
 }
 
