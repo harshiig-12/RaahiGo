@@ -11,10 +11,18 @@ import {
   updateDoc,
   where,
   setDoc,
-  runTransaction
+  runTransaction,
+  getDocs,
+  writeBatch
 } from "firebase/firestore";
 
 import { db } from "../firebase/firebase";
+
+// Calculate the UTC deadline: midnight four calendar days before startDate.
+function getLeaveDeadline(startDate) {
+  const [year, month, day] = startDate.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day - 4));
+}
 
 // Create a new trip.
 export async function createTrip(user, profile, tripData) {
@@ -25,11 +33,13 @@ export async function createTrip(user, profile, tripData) {
     destination: tripData.destination.trim(),
     startDate: tripData.startDate,
     endDate: tripData.endDate,
+    leaveDeadline: getLeaveDeadline(tripData.startDate),
     durationDays: Number(tripData.durationDays),
     maxMembers: Number(tripData.maxMembers),
     description: tripData.description.trim(),
     interests: tripData.interests,
     status: "open",
+    confirmedMemberCount: 1,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
@@ -48,12 +58,23 @@ export function listenToTrips(callback, onError) {
   return onSnapshot(
     tripsQuery,
     (snapshot) => {
-      const trips = snapshot.docs.map((document) => ({
+      callback(snapshot.docs.map((document) => ({
         id: document.id,
         ...document.data()
-      }));
+      })));
+    },
+    onError
+  );
+}
 
-      callback(trips);
+// Listen to one trip in real time.
+export function listenToTrip(tripId, callback, onError) {
+  return onSnapshot(
+    doc(db, "trips", tripId),
+    (snapshot) => {
+      callback(snapshot.exists()
+        ? { id: snapshot.id, ...snapshot.data() }
+        : null);
     },
     onError
   );
@@ -61,8 +82,7 @@ export function listenToTrips(callback, onError) {
 
 // Get one trip.
 export async function getTrip(tripId) {
-  const tripRef = doc(db, "trips", tripId);
-  const tripSnap = await getDoc(tripRef);
+  const tripSnap = await getDoc(doc(db, "trips", tripId));
 
   if (!tripSnap.exists()) return null;
 
@@ -81,14 +101,21 @@ export async function updateTrip(tripId, userId, tripData) {
     throw new Error("This trip no longer exists.");
   }
 
-  if (tripSnap.data().creatorId !== userId) {
+  const trip = tripSnap.data();
+
+  if (trip.creatorId !== userId) {
     throw new Error("You are not authorised to edit this trip.");
+  }
+
+  if (trip.status !== "open") {
+    throw new Error("Only open trips can be edited.");
   }
 
   await updateDoc(tripRef, {
     destination: tripData.destination.trim(),
     startDate: tripData.startDate,
     endDate: tripData.endDate,
+    leaveDeadline: getLeaveDeadline(tripData.startDate),
     durationDays: Number(tripData.durationDays),
     maxMembers: Number(tripData.maxMembers),
     description: tripData.description.trim(),
@@ -132,24 +159,17 @@ export function listenToJoinedTrips(userId, callback, onError) {
   );
 
   let active = true;
-  let latestMemberships = [];
   let requestVersion = 0;
 
   const unsubscribe = onSnapshot(
     membershipsQuery,
     async (snapshot) => {
-      latestMemberships = snapshot.docs.map((document) => ({
-        id: document.id,
-        ...document.data()
-      }));
-
+      const memberships = snapshot.docs.map((document) => document.data());
       const currentVersion = ++requestVersion;
 
       try {
         const tripResults = await Promise.all(
-          latestMemberships.map((membership) =>
-            getTrip(membership.tripId)
-          )
+          memberships.map((membership) => getTrip(membership.tripId))
         );
 
         if (!active || currentVersion !== requestVersion) return;
@@ -163,6 +183,51 @@ export function listenToJoinedTrips(userId, callback, onError) {
         );
 
         callback(joinedTrips);
+      } catch (error) {
+        if (active) onError?.(error);
+      }
+    },
+    onError
+  );
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
+// Listen to trips for which the user has submitted a join request.
+// This includes cancelled requests so applicants can see the outcome.
+export function listenToRequestedTrips(userId, callback, onError) {
+  const requestsQuery = query(
+    collection(db, "tripRequests"),
+    where("requesterId", "==", userId)
+  );
+
+  let active = true;
+  let requestVersion = 0;
+
+  const unsubscribe = onSnapshot(
+    requestsQuery,
+    async (snapshot) => {
+      const requests = snapshot.docs.map((document) => ({
+        id: document.id,
+        ...document.data()
+      }));
+
+      const currentVersion = ++requestVersion;
+
+      try {
+        const results = await Promise.all(
+          requests.map(async (request) => {
+            const trip = await getTrip(request.tripId);
+            return trip ? { ...trip, myRequestStatus: request.status } : null;
+          })
+        );
+
+        if (!active || currentVersion !== requestVersion) return;
+
+        callback(results.filter(Boolean));
       } catch (error) {
         if (active) onError?.(error);
       }
@@ -192,7 +257,6 @@ export async function submitTripRequest(user, profile, trip) {
 
   const requestId = `${trip.id}_${user.uid}`;
   const requestRef = doc(db, "tripRequests", requestId);
-
   const existingRequest = await getDoc(requestRef);
 
   if (existingRequest.exists()) {
@@ -213,8 +277,7 @@ export async function submitTripRequest(user, profile, trip) {
 
 // Get the current user's request.
 export async function getMyTripRequest(tripId, userId) {
-  const requestId = `${tripId}_${userId}`;
-  const requestRef = doc(db, "tripRequests", requestId);
+  const requestRef = doc(db, "tripRequests", `${tripId}_${userId}`);
   const requestSnap = await getDoc(requestRef);
 
   if (!requestSnap.exists()) return null;
@@ -223,6 +286,19 @@ export async function getMyTripRequest(tripId, userId) {
     id: requestSnap.id,
     ...requestSnap.data()
   };
+}
+
+// Listen to the current user's request in real time.
+export function listenToMyTripRequest(tripId, userId, callback, onError) {
+  return onSnapshot(
+    doc(db, "tripRequests", `${tripId}_${userId}`),
+    (snapshot) => {
+      callback(snapshot.exists()
+        ? { id: snapshot.id, ...snapshot.data() }
+        : null);
+    },
+    onError
+  );
 }
 
 // Listen to incoming requests.
@@ -235,12 +311,10 @@ export function listenToTripRequests(tripId, callback, onError) {
   return onSnapshot(
     requestsQuery,
     (snapshot) => {
-      const requests = snapshot.docs.map((document) => ({
+      callback(snapshot.docs.map((document) => ({
         id: document.id,
         ...document.data()
-      }));
-
-      callback(requests);
+      })));
     },
     onError
   );
@@ -256,12 +330,10 @@ export function listenToTripMembers(tripId, callback, onError) {
   return onSnapshot(
     membersQuery,
     (snapshot) => {
-      const members = snapshot.docs.map((document) => ({
+      callback(snapshot.docs.map((document) => ({
         id: document.id,
         ...document.data()
-      }));
-
-      callback(members);
+      })));
     },
     onError
   );
@@ -276,12 +348,8 @@ export async function acceptTripRequest(tripId, requestId, creatorId) {
     const tripSnap = await transaction.get(tripRef);
     const requestSnap = await transaction.get(requestRef);
 
-    if (!tripSnap.exists()) {
-      throw new Error("This trip no longer exists.");
-    }
-
-    if (!requestSnap.exists()) {
-      throw new Error("This join request no longer exists.");
+    if (!tripSnap.exists() || !requestSnap.exists()) {
+      throw new Error("Trip or request not found.");
     }
 
     const trip = tripSnap.data();
@@ -291,12 +359,8 @@ export async function acceptTripRequest(tripId, requestId, creatorId) {
       throw new Error("Only the trip organiser can accept requests.");
     }
 
-    if (request.tripId !== tripId) {
-      throw new Error("This request belongs to another trip.");
-    }
-
-    if (request.status !== "pending") {
-      throw new Error("This request has already been processed.");
+    if (request.tripId !== tripId || request.status !== "pending") {
+      throw new Error("This request is no longer pending.");
     }
 
     if (trip.status !== "open") {
@@ -311,7 +375,6 @@ export async function acceptTripRequest(tripId, requestId, creatorId) {
 
     const memberId = `${tripId}_${request.requesterId}`;
     const memberRef = doc(db, "tripMembers", memberId);
-
     const memberSnap = await transaction.get(memberRef);
 
     if (memberSnap.exists()) {
@@ -356,20 +419,118 @@ export async function rejectTripRequest(tripId, requestId, creatorId) {
     const trip = tripSnap.data();
     const request = requestSnap.data();
 
-    if (trip.creatorId !== creatorId) {
-      throw new Error("Only the trip organiser can reject requests.");
+    if (trip.creatorId !== creatorId || trip.status !== "open") {
+      throw new Error("This trip cannot process join requests.");
     }
 
-    if (request.tripId !== tripId) {
-      throw new Error("This request belongs to another trip.");
-    }
-
-    if (request.status !== "pending") {
+    if (request.tripId !== tripId || request.status !== "pending") {
       throw new Error("This request has already been processed.");
     }
 
     transaction.update(requestRef, {
       status: "rejected",
+      updatedAt: serverTimestamp()
+    });
+  });
+}
+
+// Cancel a trip. First close it to new requests, then cancel pending requests.
+export async function cancelTrip(tripId, creatorId) {
+  const tripRef = doc(db, "trips", tripId);
+
+  await runTransaction(db, async (transaction) => {
+    const tripSnap = await transaction.get(tripRef);
+
+    if (!tripSnap.exists()) {
+      throw new Error("This trip no longer exists.");
+    }
+
+    const trip = tripSnap.data();
+
+    if (trip.creatorId !== creatorId) {
+      throw new Error("Only the organiser can cancel this trip.");
+    }
+
+    if (trip.status !== "open") {
+      throw new Error("This trip is no longer open.");
+    }
+
+    transaction.update(tripRef, {
+      status: "cancelled",
+      updatedAt: serverTimestamp()
+    });
+  });
+
+  // Once the trip is cancelled, Firestore rules prevent new requests.
+  const pendingQuery = query(
+    collection(db, "tripRequests"),
+    where("tripId", "==", tripId),
+    where("status", "==", "pending")
+  );
+
+  const pendingSnapshot = await getDocs(pendingQuery);
+  const requests = pendingSnapshot.docs;
+
+  // Firestore batches support at most 500 writes.
+  for (let i = 0; i < requests.length; i += 500) {
+    const batch = writeBatch(db);
+    requests.slice(i, i + 500).forEach((requestDoc) => {
+      batch.update(requestDoc.ref, {
+        status: "cancelled",
+        updatedAt: serverTimestamp()
+      });
+    });
+    await batch.commit();
+  }
+}
+
+// A confirmed member can leave before the leave deadline.
+export async function leaveTrip(tripId, userId) {
+  const tripRef = doc(db, "trips", tripId);
+  const memberRef = doc(db, "tripMembers", `${tripId}_${userId}`);
+
+  await runTransaction(db, async (transaction) => {
+    const tripSnap = await transaction.get(tripRef);
+    const memberSnap = await transaction.get(memberRef);
+
+    if (!tripSnap.exists() || !memberSnap.exists()) {
+      throw new Error("You are not a confirmed member of this trip.");
+    }
+
+    const trip = tripSnap.data();
+    const member = memberSnap.data();
+
+    if (trip.status !== "open") {
+      throw new Error("You cannot leave a trip that is not open.");
+    }
+
+    if (member.userId !== userId || member.role !== "member") {
+      throw new Error("Only confirmed members can leave this trip.");
+    }
+
+    if (!trip.leaveDeadline) {
+      throw new Error(
+        "This older trip needs to be updated by its organiser before members can leave."
+      );
+    }
+
+    if (Date.now() >= trip.leaveDeadline.toMillis()) {
+      throw new Error(
+        "You can only leave at least four full calendar days before the trip starts."
+      );
+    }
+
+    const memberCount = trip.confirmedMemberCount ?? 1;
+
+    if (memberCount <= 1) {
+      throw new Error("The organiser cannot be removed from the trip.");
+    }
+
+    transaction.delete(memberRef);
+
+    transaction.update(tripRef, {
+      confirmedMemberCount: memberCount - 1,
+      lastRemovedUserId: userId,
       updatedAt: serverTimestamp()
     });
   });
