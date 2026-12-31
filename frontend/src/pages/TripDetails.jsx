@@ -15,7 +15,8 @@ import {
   acceptTripRequest,
   rejectTripRequest,
   cancelTrip,
-  leaveTrip
+  leaveTrip,
+  removeTripMember
 } from "../services/tripService";
 
 import { useAuth } from "../context/AuthContext";
@@ -35,6 +36,8 @@ export default function TripDetails() {
   const [requestLoading, setRequestLoading] = useState(false);
   const [processingRequest, setProcessingRequest] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
+  const [removingMemberId, setRemovingMemberId] = useState("");
+
   const [error, setError] = useState("");
   const [requestMessage, setRequestMessage] = useState("");
 
@@ -282,6 +285,40 @@ export default function TripDetails() {
     }
   }
 
+  // Organiser removes a confirmed member.
+  async function handleRemoveMember(member) {
+    const confirmed = window.confirm(
+      `Are you sure you want to remove ${
+        member.displayName || "this member"
+      } from the trip? They will lose access to the trip group chat.`
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setRemovingMemberId(member.userId);
+      setError("");
+      setRequestMessage("");
+
+      await removeTripMember(
+        tripId,
+        currentUser.uid,
+        member.userId
+      );
+
+      await refreshTrip();
+
+      setRequestMessage(
+        `${member.displayName || "The member"} has been removed from this trip.`
+      );
+    } catch (err) {
+      console.error("Member removal failed:", err);
+      setError(err.message || "Unable to remove this member.");
+    } finally {
+      setRemovingMemberId("");
+    }
+  }
+
   if (loading) {
     return (
       <div className="profile-page">
@@ -309,6 +346,7 @@ export default function TripDetails() {
   }
 
   const isCancelled = trip.status === "cancelled";
+
   const canAccessChat =
     !isCancelled && (isCreator || isConfirmedMember);
 
@@ -539,6 +577,23 @@ export default function TripDetails() {
                   tripId={trip.id}
                 />
               )}
+
+              {isCreator &&
+                !isCancelled &&
+                trip.status === "open" && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveMember(member)}
+                    disabled={
+                      actionLoading ||
+                      removingMemberId === member.userId
+                    }
+                  >
+                    {removingMemberId === member.userId
+                      ? "Removing..."
+                      : "Remove Member"}
+                  </button>
+                )}
             </article>
           ))}
         </section>
