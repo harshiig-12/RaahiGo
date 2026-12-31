@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { getProfile } from "../services/profileService";
+
 import {
   getTrip,
   getMyTripRequest,
@@ -18,6 +19,7 @@ import {
 } from "../services/tripService";
 
 import { useAuth } from "../context/AuthContext";
+import UserSafetyActions from "../components/UserSafetyActions";
 
 export default function TripDetails() {
   const { tripId } = useParams();
@@ -44,8 +46,6 @@ export default function TripDetails() {
 
   const isConfirmedMember = Boolean(myMembership);
 
-  const canAccessChat = isCreator || isConfirmedMember;
-
   const confirmedMemberCount = trip?.confirmedMemberCount ?? 1;
 
   const remainingSlots = trip
@@ -70,7 +70,10 @@ export default function TripDetails() {
         setTrip(tripData);
         setProfile(profileData);
 
-        if (tripData && tripData.creatorId !== currentUser.uid) {
+        if (
+          tripData &&
+          tripData.creatorId !== currentUser.uid
+        ) {
           const request = await getMyTripRequest(
             tripId,
             currentUser.uid
@@ -96,7 +99,6 @@ export default function TripDetails() {
     };
   }, [tripId, currentUser.uid]);
 
-  // Keep trip information updated in real time.
   useEffect(() => {
     if (!tripId) return;
 
@@ -110,7 +112,6 @@ export default function TripDetails() {
     );
   }, [tripId]);
 
-  // Keep membership information updated.
   useEffect(() => {
     if (!tripId) return;
 
@@ -123,7 +124,6 @@ export default function TripDetails() {
     );
   }, [tripId]);
 
-  // Applicants receive live updates to their own request status.
   useEffect(() => {
     if (!tripId || !currentUser?.uid || !trip) return;
     if (trip.creatorId === currentUser.uid) return;
@@ -138,7 +138,6 @@ export default function TripDetails() {
     );
   }, [tripId, currentUser.uid, trip?.creatorId]);
 
-  // The organiser receives all incoming requests.
   useEffect(() => {
     if (!trip || !isCreator) return;
 
@@ -310,6 +309,8 @@ export default function TripDetails() {
   }
 
   const isCancelled = trip.status === "cancelled";
+  const canAccessChat =
+    !isCancelled && (isCreator || isConfirmedMember);
 
   return (
     <div className="profile-page">
@@ -357,7 +358,7 @@ export default function TripDetails() {
               {!isCancelled && (
                 <>
                   <Link to={`/trips/${trip.id}/edit`}>
-                    <button>Edit Trip</button>
+                    <button type="button">Edit Trip</button>
                   </Link>
 
                   <button
@@ -425,8 +426,8 @@ export default function TripDetails() {
           )}
 
           {canAccessChat && (
-            <div>
-              <h3>Group Chat</h3>
+            <section className="trip-chat-entry">
+              <h3>Trip Group Chat</h3>
               <p>
                 Connect with the organiser and confirmed travellers.
               </p>
@@ -436,14 +437,15 @@ export default function TripDetails() {
                   Open Group Chat
                 </button>
               </Link>
+            </section>
+          )}
 
-              {isCancelled && (
-                <p>
-                  This trip is cancelled. The group chat is available
-                  for viewing only.
-                </p>
-              )}
-            </div>
+          {!isCreator && !isCancelled && (
+            <UserSafetyActions
+              targetUserId={trip.creatorId}
+              targetName={trip.creatorName || "Trip organiser"}
+              tripId={trip.id}
+            />
           )}
 
           {requestMessage && <p>{requestMessage}</p>}
@@ -511,6 +513,14 @@ export default function TripDetails() {
               <strong>{trip.creatorName}</strong>{" "}
               (@{trip.creatorUsername}) — Organiser
             </p>
+
+            {!isCreator && !isCancelled && (
+              <UserSafetyActions
+                targetUserId={trip.creatorId}
+                targetName={trip.creatorName || "Trip organiser"}
+                tripId={trip.id}
+              />
+            )}
           </article>
 
           {members.map((member) => (
@@ -519,7 +529,16 @@ export default function TripDetails() {
                 <strong>{member.displayName}</strong>{" "}
                 (@{member.username})
               </p>
+
               <p>Confirmed member</p>
+
+              {!isCancelled && (
+                <UserSafetyActions
+                  targetUserId={member.userId}
+                  targetName={member.displayName || "Traveller"}
+                  tripId={trip.id}
+                />
+              )}
             </article>
           ))}
         </section>

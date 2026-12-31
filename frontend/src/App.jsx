@@ -1,9 +1,10 @@
+
 import { useEffect, useState } from "react";
 import {
   BrowserRouter,
   Routes,
   Route,
-  Navigate
+  Navigate,
 } from "react-router-dom";
 
 import { useAuth } from "./context/AuthContext";
@@ -19,8 +20,8 @@ import Explore from "./pages/Explore";
 import TripDetails from "./pages/TripDetails";
 import EditTrip from "./pages/EditTrip";
 import MyTrips from "./pages/MyTrips";
+import TripChat from "./pages/TripChat";
 
-// Check whether the user has completed their profile.
 function ProfileGuard({ children, requireIncomplete = false }) {
   const { currentUser } = useAuth();
   const [status, setStatus] = useState("checking");
@@ -74,7 +75,6 @@ function ProfileGuard({ children, requireIncomplete = false }) {
   return children;
 }
 
-// Application routes.
 function AppRoutes() {
   const { currentUser, loading } = useAuth();
 
@@ -82,33 +82,25 @@ function AppRoutes() {
     return <p>Loading RaahiGo...</p>;
   }
 
+  const protectedPage = (page) =>
+    currentUser ? (
+      <ProfileGuard>{page}</ProfileGuard>
+    ) : (
+      <Navigate to="/login" replace />
+    );
+
   return (
     <Routes>
-      <Route
-        path="/"
-        element={<Navigate to="/explore" replace />}
-      />
+      <Route path="/" element={<Navigate to="/explore" replace />} />
 
       <Route
         path="/login"
-        element={
-          currentUser ? (
-            <Navigate to="/explore" replace />
-          ) : (
-            <Login />
-          )
-        }
+        element={currentUser ? <Navigate to="/explore" replace /> : <Login />}
       />
 
       <Route
         path="/register"
-        element={
-          currentUser ? (
-            <Navigate to="/explore" replace />
-          ) : (
-            <Register />
-          )
-        }
+        element={currentUser ? <Navigate to="/explore" replace /> : <Register />}
       />
 
       <Route
@@ -124,106 +116,32 @@ function AppRoutes() {
         }
       />
 
-      <Route
-        path="/explore"
-        element={
-          currentUser ? (
-            <ProfileGuard>
-              <Explore />
-            </ProfileGuard>
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
-
-      <Route
-        path="/profile"
-        element={
-          currentUser ? (
-            <ProfileGuard>
-              <Profile />
-            </ProfileGuard>
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
-
-      <Route
-        path="/edit-profile"
-        element={
-          currentUser ? (
-            <ProfileGuard>
-              <EditProfile />
-            </ProfileGuard>
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
-
-      <Route
-        path="/create-trip"
-        element={
-          currentUser ? (
-            <ProfileGuard>
-              <CreateTrip />
-            </ProfileGuard>
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
-
-      <Route
-        path="/my-trips"
-        element={
-          currentUser ? (
-            <ProfileGuard>
-              <MyTrips />
-            </ProfileGuard>
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
+      <Route path="/explore" element={protectedPage(<Explore />)} />
+      <Route path="/profile" element={protectedPage(<Profile />)} />
+      <Route path="/edit-profile" element={protectedPage(<EditProfile />)} />
+      <Route path="/create-trip" element={protectedPage(<CreateTrip />)} />
+      <Route path="/my-trips" element={protectedPage(<MyTrips />)} />
 
       <Route
         path="/trips/:tripId"
-        element={
-          currentUser ? (
-            <ProfileGuard>
-              <TripDetails />
-            </ProfileGuard>
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
+        element={protectedPage(<TripDetails />)}
       />
 
       <Route
         path="/trips/:tripId/edit"
-        element={
-          currentUser ? (
-            <ProfileGuard>
-              <EditTrip />
-            </ProfileGuard>
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
+        element={protectedPage(<EditTrip />)}
       />
 
       <Route
-        path="*"
-        element={<Navigate to="/" replace />}
+        path="/trips/:tripId/chat"
+        element={protectedPage(<TripChat />)}
       />
+
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
-// Main App.
 export default function App() {
   return (
     <BrowserRouter>
