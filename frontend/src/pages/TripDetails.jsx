@@ -3,15 +3,18 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { getProfile } from "../services/profileService";
-
 import {
   getTrip,
   getMyTripRequest,
   submitTripRequest,
+  listenToTrip,
+  listenToMyTripRequest,
   listenToTripRequests,
   listenToTripMembers,
   acceptTripRequest,
-  rejectTripRequest
+  rejectTripRequest,
+  cancelTrip,
+  leaveTrip
 } from "../services/tripService";
 
 import { useAuth } from "../context/AuthContext";
@@ -29,13 +32,21 @@ export default function TripDetails() {
   const [loading, setLoading] = useState(true);
   const [requestLoading, setRequestLoading] = useState(false);
   const [processingRequest, setProcessingRequest] = useState("");
+  const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState("");
   const [requestMessage, setRequestMessage] = useState("");
 
   const isCreator = trip?.creatorId === currentUser?.uid;
 
-  const confirmedMemberCount =
-    trip?.confirmedMemberCount ?? 1;
+  const myMembership = members.find(
+    (member) => member.userId === currentUser?.uid
+  );
+
+  const isConfirmedMember = Boolean(myMembership);
+
+  const canAccessChat = isCreator || isConfirmedMember;
+
+  const confirmedMemberCount = trip?.confirmedMemberCount ?? 1;
 
   const remainingSlots = trip
     ? Math.max(0, trip.maxMembers - confirmedMemberCount)
@@ -44,7 +55,7 @@ export default function TripDetails() {
   useEffect(() => {
     let active = true;
 
-    async function loadTripDetails() {
+    async function loadInitialData() {
       try {
         setLoading(true);
         setError("");
@@ -59,9 +70,7 @@ export default function TripDetails() {
         setTrip(tripData);
         setProfile(profileData);
 
-        if (!tripData) return;
-
-        if (tripData.creatorId !== currentUser.uid) {
+        if (tripData && tripData.creatorId !== currentUser.uid) {
           const request = await getMyTripRequest(
             tripId,
             currentUser.uid
@@ -80,37 +89,28 @@ export default function TripDetails() {
       }
     }
 
-    loadTripDetails();
+    loadInitialData();
 
     return () => {
       active = false;
     };
   }, [tripId, currentUser.uid]);
 
-  // Listen to live trip document updates.
+  // Keep trip information updated in real time.
   useEffect(() => {
     if (!tripId) return;
 
-    let active = true;
-
-    const loadLatestTrip = async () => {
-      try {
-        const updatedTrip = await getTrip(tripId);
-        if (active && updatedTrip) setTrip(updatedTrip);
-      } catch (err) {
-        console.error("Unable to refresh trip:", err);
+    return listenToTrip(
+      tripId,
+      setTrip,
+      (err) => {
+        console.error("Unable to listen to trip:", err);
+        setError("Unable to receive trip updates.");
       }
-    };
-
-    // Membership and request listeners below provide live updates.
-    // The organiser's actions also refresh the trip after processing.
-    loadLatestTrip();
-
-    return () => {
-      active = false;
-    };
+    );
   }, [tripId]);
 
+  // Keep membership information updated.
   useEffect(() => {
     if (!tripId) return;
 
@@ -123,6 +123,22 @@ export default function TripDetails() {
     );
   }, [tripId]);
 
+  // Applicants receive live updates to their own request status.
+  useEffect(() => {
+    if (!tripId || !currentUser?.uid || !trip) return;
+    if (trip.creatorId === currentUser.uid) return;
+
+    return listenToMyTripRequest(
+      tripId,
+      currentUser.uid,
+      setMyRequest,
+      (err) => {
+        console.error("Unable to listen to your request:", err);
+      }
+    );
+  }, [tripId, currentUser.uid, trip?.creatorId]);
+
+  // The organiser receives all incoming requests.
   useEffect(() => {
     if (!trip || !isCreator) return;
 
@@ -134,7 +150,7 @@ export default function TripDetails() {
         setError("Unable to load join requests.");
       }
     );
-  }, [trip, isCreator, tripId]);
+  }, [tripId, trip?.creatorId, isCreator]);
 
   async function refreshTrip() {
     const updatedTrip = await getTrip(tripId);
@@ -217,6 +233,56 @@ export default function TripDetails() {
     }
   }
 
+  async function handleCancelTrip() {
+    const confirmed = window.confirm(
+      "Are you sure you want to cancel this trip? Pending requests will also be cancelled."
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setActionLoading(true);
+      setError("");
+      setRequestMessage("");
+
+      await cancelTrip(tripId, currentUser.uid);
+      await refreshTrip();
+
+      setRequestMessage(
+        "Trip cancelled. Pending join requests have been marked as cancelled."
+      );
+    } catch (err) {
+      console.error("Trip cancellation failed:", err);
+      setError(err.message || "Unable to cancel this trip.");
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleLeaveTrip() {
+    const confirmed = window.confirm(
+      "Are you sure you want to leave this trip? Your confirmed membership will be removed."
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setActionLoading(true);
+      setError("");
+      setRequestMessage("");
+
+      await leaveTrip(tripId, currentUser.uid);
+      await refreshTrip();
+
+      setRequestMessage("You have successfully left this trip.");
+    } catch (err) {
+      console.error("Leaving trip failed:", err);
+      setError(err.message || "Unable to leave this trip.");
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="profile-page">
@@ -243,11 +309,12 @@ export default function TripDetails() {
     );
   }
 
+  const isCancelled = trip.status === "cancelled";
+
   return (
     <div className="profile-page">
       <header>
         <Link to="/explore">← Back to Explore</Link>
-
         <h1>{trip.destination}</h1>
         <p>Find your people. Discover your journey.</p>
       </header>
@@ -255,6 +322,12 @@ export default function TripDetails() {
       <main>
         <article className="profile-card">
           <h2>Trip Overview</h2>
+
+          {isCancelled && (
+            <p className="error-message">
+              <strong>This trip has been cancelled.</strong>
+            </p>
+          )}
 
           <p><strong>Destination:</strong> {trip.destination}</p>
           <p><strong>Organised by:</strong> {trip.creatorName}</p>
@@ -271,7 +344,6 @@ export default function TripDetails() {
           <p>{trip.description || "No description provided."}</p>
 
           <h3>Travel interests</h3>
-
           <div className="profile-interests">
             {(trip.interests || []).map((interest) => (
               <span key={interest}>{interest}</span>
@@ -281,40 +353,100 @@ export default function TripDetails() {
           {isCreator && (
             <div>
               <p><strong>You created this trip.</strong></p>
-              <Link to={`/trips/${trip.id}/edit`}>
-                <button>Edit Trip</button>
-              </Link>
+
+              {!isCancelled && (
+                <>
+                  <Link to={`/trips/${trip.id}/edit`}>
+                    <button>Edit Trip</button>
+                  </Link>
+
+                  <button
+                    onClick={handleCancelTrip}
+                    disabled={actionLoading}
+                  >
+                    {actionLoading ? "Processing..." : "Cancel Trip"}
+                  </button>
+                </>
+              )}
             </div>
           )}
 
           {!isCreator && (
             <div>
-              <h3>Join this journey</h3>
+              <h3>Your Participation</h3>
 
-              {trip.status !== "open" ? (
-                <p>This trip is not currently accepting requests.</p>
-              ) : remainingSlots <= 0 ? (
-                <p>This trip is full.</p>
+              {isCancelled ? (
+                <>
+                  <p>
+                    <strong>Trip Status: Cancelled</strong>
+                  </p>
+
+                  {myRequest && (
+                    <p>
+                      Your request status:{" "}
+                      <strong>{myRequest.status}</strong>
+                    </p>
+                  )}
+                </>
+              ) : isConfirmedMember ? (
+                <>
+                  <p><strong>You are a confirmed member.</strong></p>
+
+                  <button
+                    onClick={handleLeaveTrip}
+                    disabled={actionLoading || trip.status !== "open"}
+                  >
+                    {actionLoading ? "Processing..." : "Leave Trip"}
+                  </button>
+
+                  <p>
+                    You can leave only before the four-full-calendar-day
+                    deadline.
+                  </p>
+                </>
               ) : myRequest ? (
                 <p>
                   Your request status:{" "}
                   <strong>{myRequest.status}</strong>
                 </p>
+              ) : trip.status !== "open" ? (
+                <p>This trip is not currently accepting requests.</p>
+              ) : remainingSlots <= 0 ? (
+                <p>This trip is full.</p>
               ) : (
                 <button
                   onClick={handleJoinRequest}
                   disabled={requestLoading || !profile}
                 >
-                  {requestLoading
-                    ? "Sending Request..."
-                    : "Request to Join"}
+                  {requestLoading ? "Sending Request..." : "Request to Join"}
                 </button>
               )}
             </div>
           )}
 
-          {requestMessage && <p>{requestMessage}</p>}
+          {canAccessChat && (
+            <div>
+              <h3>Group Chat</h3>
+              <p>
+                Connect with the organiser and confirmed travellers.
+              </p>
 
+              <Link to={`/trips/${trip.id}/chat`}>
+                <button type="button">
+                  Open Group Chat
+                </button>
+              </Link>
+
+              {isCancelled && (
+                <p>
+                  This trip is cancelled. The group chat is available
+                  for viewing only.
+                </p>
+              )}
+            </div>
+          )}
+
+          {requestMessage && <p>{requestMessage}</p>}
           {error && <p className="error-message">{error}</p>}
         </article>
 
@@ -336,28 +468,29 @@ export default function TripDetails() {
                     Status: <strong>{request.status}</strong>
                   </p>
 
-                  {request.status === "pending" && (
-                    <div>
-                      <button
-                        onClick={() => handleAccept(request)}
-                        disabled={
-                          processingRequest === request.id ||
-                          remainingSlots <= 0
-                        }
-                      >
-                        {processingRequest === request.id
-                          ? "Processing..."
-                          : "Accept"}
-                      </button>
+                  {request.status === "pending" &&
+                    trip.status === "open" && (
+                      <div>
+                        <button
+                          onClick={() => handleAccept(request)}
+                          disabled={
+                            processingRequest === request.id ||
+                            remainingSlots <= 0
+                          }
+                        >
+                          {processingRequest === request.id
+                            ? "Processing..."
+                            : "Accept"}
+                        </button>
 
-                      <button
-                        onClick={() => handleReject(request)}
-                        disabled={processingRequest === request.id}
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  )}
+                        <button
+                          onClick={() => handleReject(request)}
+                          disabled={processingRequest === request.id}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
 
                   <hr />
                 </article>
