@@ -2,8 +2,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
+  query,
+  where,
 } from "firebase/firestore";
 
 import { db } from "../firebase/firebase";
@@ -13,6 +17,7 @@ import {
   listenToTripMessages,
   sendTripMessage,
 } from "../services/chatService";
+import UserSafetyActions from "../components/UserSafetyActions";
 
 export default function TripChat() {
   const { tripId } = useParams();
@@ -20,6 +25,7 @@ export default function TripChat() {
 
   const [trip, setTrip] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [participants, setParticipants] = useState([]);
   const [messages, setMessages] = useState([]);
   const [messageText, setMessageText] = useState("");
   const [checkingAccess, setCheckingAccess] = useState(true);
@@ -61,10 +67,50 @@ export default function TripChat() {
 
         const userProfile = await getProfile(currentUser.uid);
 
+        const membersQuery = query(
+          collection(db, "tripMembers"),
+          where("tripId", "==", tripId)
+        );
+
+        const membersSnapshot = await getDocs(membersQuery);
+
         if (!active) return;
+
+        const confirmedMembers = membersSnapshot.docs.map((item) => ({
+          id: item.id,
+          ...item.data(),
+        }));
+
+        const creator = {
+          userId: tripData.creatorId,
+          displayName: tripData.creatorName || "Trip organiser",
+          username: tripData.creatorUsername || "",
+          role: "organiser",
+        };
+
+        const allParticipants = [
+          creator,
+          ...confirmedMembers.map((member) => ({
+            userId: member.userId,
+            displayName: member.displayName || "Traveller",
+            username: member.username || "",
+            role: member.role || "member",
+          })),
+        ];
+
+        // Remove duplicate users, including the organiser if a member
+        // record happens to contain the same user ID.
+        const uniqueParticipants = Array.from(
+          new Map(
+            allParticipants
+              .filter((person) => person.userId)
+              .map((person) => [person.userId, person])
+          ).values()
+        );
 
         setTrip(tripData);
         setProfile(userProfile);
+        setParticipants(uniqueParticipants);
         setAccessAllowed(true);
       } catch (err) {
         console.error("Chat access check failed:", err);
@@ -95,7 +141,9 @@ export default function TripChat() {
       setMessages,
       (err) => {
         console.error("Chat listener failed:", err);
-        setError("Could not load messages. Check your connection and permissions.");
+        setError(
+          "Could not load messages. Check your connection and permissions."
+        );
       }
     );
 
@@ -122,7 +170,10 @@ export default function TripChat() {
       await sendTripMessage({
         tripId,
         senderId: currentUser.uid,
-        senderName: profile?.displayName || currentUser.displayName || "Traveller",
+        senderName:
+          profile?.displayName ||
+          currentUser.displayName ||
+          "Traveller",
         senderUsername: profile?.username || "",
         text: cleanedText,
       });
@@ -158,7 +209,9 @@ export default function TripChat() {
             Only the trip organiser and confirmed members can access this
             conversation.
           </p>
-          <Link to={`/trips/${tripId}`}>Back to trip details</Link>
+          <Link to={`/trips/${tripId}`}>
+            Back to trip details
+          </Link>
         </section>
       </main>
     );
@@ -174,7 +227,9 @@ export default function TripChat() {
             <Link to={`/trips/${tripId}`} style={styles.backLink}>
               ← Back to trip
             </Link>
+
             <h2 style={styles.heading}>Trip Group Chat</h2>
+
             <p style={styles.subtitle}>
               {trip?.destination || "Your trip"} · Private group conversation
             </p>
@@ -189,6 +244,57 @@ export default function TripChat() {
 
         {error && <p style={styles.error}>{error}</p>}
 
+        <section style={styles.peopleSection}>
+          <h3 style={styles.peopleHeading}>
+            People in this chat ({participants.length})
+          </h3>
+
+          <p style={styles.peopleDescription}>
+            You can report or block another participant here.
+          </p>
+
+          <div style={styles.participantsList}>
+            {participants.map((person) => {
+              const isOwnProfile =
+                person.userId === currentUser.uid;
+
+              return (
+                <article
+                  key={person.userId}
+                  style={styles.participantCard}
+                >
+                  <div style={styles.participantInfo}>
+                    <strong>
+                      {person.displayName}
+                      {isOwnProfile ? " (You)" : ""}
+                    </strong>
+
+                    {person.username && (
+                      <small style={styles.username}>
+                        @{person.username}
+                      </small>
+                    )}
+
+                    {person.role === "organiser" && (
+                      <span style={styles.organiserLabel}>
+                        Organiser
+                      </span>
+                    )}
+                  </div>
+
+                  {!isOwnProfile && (
+                    <UserSafetyActions
+                      targetUserId={person.userId}
+                      targetName={person.displayName}
+                      tripId={tripId}
+                    />
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+
         <div style={styles.messages}>
           {messages.length === 0 ? (
             <p style={styles.empty}>
@@ -196,32 +302,40 @@ export default function TripChat() {
             </p>
           ) : (
             messages.map((message) => {
-              const ownMessage = message.senderId === currentUser.uid;
+              const ownMessage =
+                message.senderId === currentUser.uid;
 
               return (
                 <div
                   key={message.id}
                   style={{
                     ...styles.messageRow,
-                    justifyContent: ownMessage ? "flex-end" : "flex-start",
+                    justifyContent: ownMessage
+                      ? "flex-end"
+                      : "flex-start",
                   }}
                 >
                   <article
                     style={{
                       ...styles.bubble,
-                      ...(ownMessage ? styles.ownBubble : styles.otherBubble),
+                      ...(ownMessage
+                        ? styles.ownBubble
+                        : styles.otherBubble),
                     }}
                   >
                     <strong style={styles.sender}>
                       {ownMessage
                         ? "You"
                         : message.senderName || "Traveller"}
+
                       {!ownMessage && message.senderUsername
                         ? ` @${message.senderUsername}`
                         : ""}
                     </strong>
 
-                    <p style={styles.messageText}>{message.text}</p>
+                    <p style={styles.messageText}>
+                      {message.text}
+                    </p>
 
                     <small style={styles.time}>
                       {formatMessageTime(message.createdAt)}
@@ -231,6 +345,7 @@ export default function TripChat() {
               );
             })
           )}
+
           <div ref={bottomRef} />
         </div>
 
@@ -251,7 +366,11 @@ export default function TripChat() {
 
           <button
             type="submit"
-            disabled={sending || tripCancelled || !messageText.trim()}
+            disabled={
+              sending ||
+              tripCancelled ||
+              !messageText.trim()
+            }
             style={styles.sendButton}
           >
             {sending ? "Sending..." : "Send"}
@@ -306,6 +425,53 @@ const styles = {
   error: {
     color: "#b42318",
     fontSize: 14,
+  },
+  peopleSection: {
+    padding: "14px 0",
+    borderBottom: "1px solid #eee",
+    maxHeight: 190,
+    overflowY: "auto",
+  },
+  peopleHeading: {
+    margin: "0 0 4px",
+    fontSize: 15,
+  },
+  peopleDescription: {
+    margin: "0 0 10px",
+    color: "#777",
+    fontSize: 12,
+  },
+  participantsList: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+  },
+  participantCard: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+    padding: "8px 10px",
+    background: "#f8f9fc",
+    borderRadius: 8,
+  },
+  participantInfo: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+    fontSize: 13,
+  },
+  username: {
+    color: "#777",
+  },
+  organiserLabel: {
+    fontSize: 11,
+    color: "#253b80",
+    background: "#e8efff",
+    padding: "3px 7px",
+    borderRadius: 20,
   },
   messages: {
     flex: 1,
