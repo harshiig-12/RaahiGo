@@ -5,16 +5,9 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
   listenToMyTrips,
-  listenToJoinedTrips
+  listenToJoinedTrips,
+  listenToRequestedTrips
 } from "../services/tripService";
-
-function getTripCategory(trip, today) {
-  if (trip.endDate < today) return "completed";
-  if (trip.startDate <= today && trip.endDate >= today) {
-    return "live";
-  }
-  return "upcoming";
-}
 
 function getTodayString() {
   const now = new Date();
@@ -25,7 +18,18 @@ function getTodayString() {
   return `${year}-${month}-${day}`;
 }
 
-function TripCard({ trip, isJoined }) {
+function getTripCategory(trip, today) {
+  if (trip.status === "cancelled") return "cancelled";
+  if (trip.endDate < today) return "completed";
+
+  if (trip.startDate <= today && trip.endDate >= today) {
+    return "live";
+  }
+
+  return "upcoming";
+}
+
+function TripCard({ trip, isJoined, requestStatus }) {
   const confirmedCount = trip.confirmedMemberCount ?? 1;
 
   return (
@@ -33,8 +37,7 @@ function TripCard({ trip, isJoined }) {
       <h2>{trip.destination}</h2>
 
       <p>
-        <strong>Dates:</strong>{" "}
-        {trip.startDate} to {trip.endDate}
+        <strong>Dates:</strong> {trip.startDate} to {trip.endDate}
       </p>
 
       <p>
@@ -42,8 +45,7 @@ function TripCard({ trip, isJoined }) {
       </p>
 
       <p>
-        <strong>Group Size:</strong>{" "}
-        {confirmedCount} / {trip.maxMembers}
+        <strong>Group Size:</strong> {confirmedCount} / {trip.maxMembers}
       </p>
 
       <p>
@@ -53,6 +55,12 @@ function TripCard({ trip, isJoined }) {
       <p>
         <strong>Trip Status:</strong> {trip.status}
       </p>
+
+      {requestStatus && (
+        <p>
+          <strong>Your Request Status:</strong> {requestStatus}
+        </p>
+      )}
 
       {isJoined && (
         <p><strong>You are a confirmed member.</strong></p>
@@ -67,18 +75,15 @@ function TripCard({ trip, isJoined }) {
       </div>
 
       <div>
-        <Link to={`/trips/${trip.id}`}>
-          View Details
-        </Link>
+        <Link to={`/trips/${trip.id}`}>View Details</Link>
 
-        {!isJoined && (
-          <>
-            {" | "}
-            <Link to={`/trips/${trip.id}/edit`}>
-              Edit Trip
-            </Link>
-          </>
-        )}
+        {!isJoined && trip.status === "open" &&
+          !requestStatus && (
+            <>
+              {" | "}
+              <Link to={`/trips/${trip.id}/edit`}>Edit Trip</Link>
+            </>
+          )}
       </div>
     </article>
   );
@@ -89,9 +94,11 @@ export default function MyTrips() {
 
   const [createdTrips, setCreatedTrips] = useState([]);
   const [joinedTrips, setJoinedTrips] = useState([]);
+  const [requestedTrips, setRequestedTrips] = useState([]);
 
   const [loadingCreated, setLoadingCreated] = useState(true);
   const [loadingJoined, setLoadingJoined] = useState(true);
+  const [loadingRequested, setLoadingRequested] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -121,9 +128,23 @@ export default function MyTrips() {
       }
     );
 
+    const unsubscribeRequested = listenToRequestedTrips(
+      currentUser.uid,
+      (data) => {
+        setRequestedTrips(data);
+        setLoadingRequested(false);
+      },
+      (err) => {
+        console.error("Unable to load requested trips:", err);
+        setError("Unable to load your join requests.");
+        setLoadingRequested(false);
+      }
+    );
+
     return () => {
       unsubscribeCreated();
       unsubscribeJoined();
+      unsubscribeRequested();
     };
   }, [currentUser.uid]);
 
@@ -131,6 +152,10 @@ export default function MyTrips() {
 
   const organisedIds = new Set(
     createdTrips.map((trip) => trip.id)
+  );
+
+  const joinedIds = new Set(
+    joinedTrips.map((trip) => trip.id)
   );
 
   const allTrips = useMemo(() => {
@@ -164,6 +189,24 @@ export default function MyTrips() {
     (trip) => getTripCategory(trip, today) === "completed"
   );
 
+  const cancelledTrips = allTrips.filter(
+    (trip) => getTripCategory(trip, today) === "cancelled"
+  );
+
+  const requestedOnlyTrips = requestedTrips.filter(
+    (trip) =>
+      !organisedIds.has(trip.id) &&
+      !joinedIds.has(trip.id)
+  );
+
+  const cancelledRequests = requestedOnlyTrips.filter(
+    (trip) => trip.myRequestStatus === "cancelled"
+  );
+
+  const otherRequests = requestedOnlyTrips.filter(
+    (trip) => trip.myRequestStatus !== "cancelled"
+  );
+
   const sections = [
     {
       title: "Upcoming Trips",
@@ -179,10 +222,16 @@ export default function MyTrips() {
       title: "Completed Trips",
       description: "Journeys whose end dates have passed.",
       trips: completedTrips
+    },
+    {
+      title: "Cancelled Trips",
+      description: "Journeys cancelled by their organisers.",
+      trips: cancelledTrips
     }
   ];
 
-  const loading = loadingCreated || loadingJoined;
+  const loading =
+    loadingCreated || loadingJoined || loadingRequested;
 
   return (
     <div className="profile-page">
@@ -208,13 +257,11 @@ export default function MyTrips() {
               <h2>Your Journey Overview</h2>
 
               <p>
-                <strong>Created by you:</strong>{" "}
-                {createdTrips.length}
+                <strong>Created by you:</strong> {createdTrips.length}
               </p>
 
               <p>
-                <strong>Joined by you:</strong>{" "}
-                {joinedTrips.length}
+                <strong>Joined by you:</strong> {joinedTrips.length}
               </p>
 
               <p>
@@ -228,6 +275,15 @@ export default function MyTrips() {
               <p>
                 <strong>Completed:</strong> {completedTrips.length}
               </p>
+
+              <p>
+                <strong>Cancelled:</strong> {cancelledTrips.length}
+              </p>
+
+              <p>
+                <strong>Cancelled join requests:</strong>{" "}
+                {cancelledRequests.length}
+              </p>
             </section>
 
             <section>
@@ -236,9 +292,7 @@ export default function MyTrips() {
               {createdTrips.length === 0 ? (
                 <div className="profile-card">
                   <p>You haven't organised any trips yet.</p>
-                  <Link to="/create-trip">
-                    Create Your First Trip
-                  </Link>
+                  <Link to="/create-trip">Create Your First Trip</Link>
                 </div>
               ) : (
                 <div className="trip-list">
@@ -258,10 +312,7 @@ export default function MyTrips() {
 
               {joinedTrips.length === 0 ? (
                 <div className="profile-card">
-                  <p>
-                    You haven't joined any trips yet.
-                    Accepted requests will appear here.
-                  </p>
+                  <p>You haven't joined any trips yet.</p>
                   <Link to="/explore">Explore Trips</Link>
                 </div>
               ) : (
@@ -271,6 +322,36 @@ export default function MyTrips() {
                       key={trip.id}
                       trip={trip}
                       isJoined={true}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section>
+              <h2>My Join Requests ({requestedOnlyTrips.length})</h2>
+
+              {requestedOnlyTrips.length === 0 ? (
+                <div className="profile-card">
+                  <p>You don't have any outstanding or past join requests.</p>
+                </div>
+              ) : (
+                <div className="trip-list">
+                  {otherRequests.map((trip) => (
+                    <TripCard
+                      key={trip.id}
+                      trip={trip}
+                      isJoined={false}
+                      requestStatus={trip.myRequestStatus}
+                    />
+                  ))}
+
+                  {cancelledRequests.map((trip) => (
+                    <TripCard
+                      key={trip.id}
+                      trip={trip}
+                      isJoined={false}
+                      requestStatus="cancelled"
                     />
                   ))}
                 </div>
