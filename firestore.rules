@@ -1,0 +1,603 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function tripPath(tripId) {
+      return /databases/$(database)/documents/trips/$(tripId);
+    }
+
+    function requestPath(requestId) {
+      return /databases/$(database)/documents/tripRequests/$(requestId);
+    }
+
+    function memberPath(memberId) {
+      return /databases/$(database)/documents/tripMembers/$(memberId);
+    }
+
+    function blockPath(blockId) {
+      return /databases/$(database)/documents/userBlocks/$(blockId);
+    }
+
+    function tripCreator(tripId) {
+      return get(tripPath(tripId)).data.creatorId;
+    }
+
+    function memberCount(tripId) {
+      return get(tripPath(tripId)).data.get("confirmedMemberCount", 1);
+    }
+
+    function canAccessTripChat(tripId) {
+      return isSignedIn()
+        && exists(tripPath(tripId))
+        && (
+          get(tripPath(tripId)).data.creatorId == request.auth.uid
+          || exists(
+            memberPath(tripId + "_" + request.auth.uid)
+          )
+        );
+    }
+
+    function isBlocked(userA, userB) {
+      return exists(blockPath(userA + "_" + userB))
+        || exists(blockPath(userB + "_" + userA));
+    }
+
+    // USER PROFILES
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.username is string
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.age is int
+        && request.resource.data.age >= 18
+        && request.resource.data.age <= 100
+        && request.resource.data.nativePlace is string
+        && request.resource.data.nativePlace.size() > 0
+        && request.resource.data.bio is string
+        && request.resource.data.bio.size() <= 250
+        && request.resource.data.interests is list
+        && request.resource.data.gender in ["Male", "Female", "Other"]
+        && request.resource.data.photoURL == "";
+
+      allow update: if isOwner(uid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.username == resource.data.username
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            "displayName",
+            "age",
+            "gender",
+            "nativePlace",
+            "bio",
+            "interests",
+            "updatedAt"
+          ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.age is int
+        && request.resource.data.age >= 18
+        && request.resource.data.age <= 100
+        && request.resource.data.gender in ["Male", "Female", "Other"]
+        && request.resource.data.nativePlace is string
+        && request.resource.data.nativePlace.size() > 0
+        && request.resource.data.bio is string
+        && request.resource.data.bio.size() <= 250
+        && request.resource.data.interests is list;
+
+      allow delete: if false;
+    }
+
+    // USERNAME RESERVATIONS
+    match /usernames/{username} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+
+    // TRIPS
+    match /trips/{tripId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.creatorId == request.auth.uid
+        && request.resource.data.creatorName is string
+        && request.resource.data.creatorUsername is string
+        && request.resource.data.destination is string
+        && request.resource.data.destination.size() > 0
+        && request.resource.data.startDate is string
+        && request.resource.data.endDate is string
+        && request.resource.data.leaveDeadline is timestamp
+        && request.resource.data.durationDays is int
+        && request.resource.data.durationDays > 0
+        && request.resource.data.maxMembers is int
+        && request.resource.data.maxMembers >= 2
+        && request.resource.data.maxMembers <= 20
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 1000
+        && request.resource.data.interests is list
+        && request.resource.data.status == "open"
+        && request.resource.data.confirmedMemberCount == 1
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.keys().hasOnly([
+          "creatorId",
+          "creatorName",
+          "creatorUsername",
+          "destination",
+          "startDate",
+          "endDate",
+          "leaveDeadline",
+          "durationDays",
+          "maxMembers",
+          "description",
+          "interests",
+          "status",
+          "confirmedMemberCount",
+          "createdAt",
+          "updatedAt"
+        ]);
+
+      allow update: if isSignedIn()
+        && (
+
+          // ORGANISER EDITS AN OPEN TRIP
+          (
+            resource.data.creatorId == request.auth.uid
+            && resource.data.status == "open"
+            && request.resource.data.status == "open"
+            && request.resource.data.creatorId == resource.data.creatorId
+            && request.resource.data.creatorName == resource.data.creatorName
+            && request.resource.data.creatorUsername == resource.data.creatorUsername
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly([
+                "destination",
+                "startDate",
+                "endDate",
+                "leaveDeadline",
+                "durationDays",
+                "maxMembers",
+                "description",
+                "interests",
+                "updatedAt"
+              ])
+            && request.resource.data.destination is string
+            && request.resource.data.destination.size() > 0
+            && request.resource.data.startDate is string
+            && request.resource.data.endDate is string
+            && request.resource.data.leaveDeadline is timestamp
+            && request.resource.data.durationDays is int
+            && request.resource.data.durationDays > 0
+            && request.resource.data.maxMembers is int
+            && request.resource.data.maxMembers >= 2
+            && request.resource.data.maxMembers <= 20
+            && request.resource.data.maxMembers >=
+              resource.data.get("confirmedMemberCount", 1)
+            && request.resource.data.description is string
+            && request.resource.data.description.size() <= 1000
+            && request.resource.data.interests is list
+          )
+
+          ||
+
+          // ORGANISER ACCEPTS A MEMBER
+          (
+            resource.data.creatorId == request.auth.uid
+            && resource.data.status == "open"
+            && request.resource.data.status == "open"
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly([
+                "confirmedMemberCount",
+                "lastAcceptedUserId",
+                "updatedAt"
+              ])
+            && request.resource.data.confirmedMemberCount ==
+              resource.data.get("confirmedMemberCount", 1) + 1
+            && request.resource.data.confirmedMemberCount <=
+              resource.data.maxMembers
+            && request.resource.data.lastAcceptedUserId is string
+            && existsAfter(
+              memberPath(
+                tripId + "_" + request.resource.data.lastAcceptedUserId
+              )
+            )
+            && getAfter(
+              memberPath(
+                tripId + "_" + request.resource.data.lastAcceptedUserId
+              )
+            ).data.tripId == tripId
+          )
+
+          ||
+
+          // ORGANISER CANCELS THE TRIP
+          (
+            resource.data.creatorId == request.auth.uid
+            && resource.data.status == "open"
+            && request.resource.data.status == "cancelled"
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(["status", "updatedAt"])
+            && request.resource.data.updatedAt == request.time
+          )
+
+          ||
+
+          // CONFIRMED MEMBER LEAVES BEFORE FOUR-DAY DEADLINE
+          (
+            resource.data.status == "open"
+            && resource.data.leaveDeadline is timestamp
+            && request.time < resource.data.leaveDeadline
+            && exists(
+              memberPath(tripId + "_" + request.auth.uid)
+            )
+            && get(
+              memberPath(tripId + "_" + request.auth.uid)
+            ).data.userId == request.auth.uid
+            && get(
+              memberPath(tripId + "_" + request.auth.uid)
+            ).data.role == "member"
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly([
+                "confirmedMemberCount",
+                "lastRemovedUserId",
+                "updatedAt"
+              ])
+            && request.resource.data.confirmedMemberCount ==
+              resource.data.get("confirmedMemberCount", 1) - 1
+            && request.resource.data.confirmedMemberCount >= 1
+            && request.resource.data.lastRemovedUserId == request.auth.uid
+            && request.resource.data.updatedAt == request.time
+            && !existsAfter(
+              memberPath(tripId + "_" + request.auth.uid)
+            )
+          )
+
+          ||
+
+          // ORGANISER REMOVES A MEMBER UNTIL TRIP STARTS
+          (
+            resource.data.creatorId == request.auth.uid
+            && resource.data.status == "open"
+            && resource.data.leaveDeadline is timestamp
+            && request.time <
+              resource.data.leaveDeadline + duration.value(4, "d")
+            && request.resource.data.status == "open"
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly([
+                "confirmedMemberCount",
+                "lastRemovedUserId",
+                "updatedAt"
+              ])
+            && request.resource.data.lastRemovedUserId is string
+            && request.resource.data.lastRemovedUserId != request.auth.uid
+            && exists(
+              memberPath(
+                tripId + "_" + request.resource.data.lastRemovedUserId
+              )
+            )
+            && get(
+              memberPath(
+                tripId + "_" + request.resource.data.lastRemovedUserId
+              )
+            ).data.userId == request.resource.data.lastRemovedUserId
+            && get(
+              memberPath(
+                tripId + "_" + request.resource.data.lastRemovedUserId
+              )
+            ).data.tripId == tripId
+            && get(
+              memberPath(
+                tripId + "_" + request.resource.data.lastRemovedUserId
+              )
+            ).data.role == "member"
+            && request.resource.data.confirmedMemberCount ==
+              resource.data.get("confirmedMemberCount", 1) - 1
+            && request.resource.data.confirmedMemberCount >= 1
+            && request.resource.data.updatedAt == request.time
+            && !existsAfter(
+              memberPath(
+                tripId + "_" + request.resource.data.lastRemovedUserId
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // JOIN REQUESTS
+    match /tripRequests/{requestId} {
+      allow get: if isSignedIn()
+        && (
+          resource == null
+          || resource.data.requesterId == request.auth.uid
+          || tripCreator(resource.data.tripId) == request.auth.uid
+        );
+
+      allow list: if isSignedIn()
+        && (
+          resource.data.requesterId == request.auth.uid
+          || tripCreator(resource.data.tripId) == request.auth.uid
+        );
+
+      allow create: if isSignedIn()
+        && requestId ==
+          request.resource.data.tripId + "_" + request.auth.uid
+        && request.resource.data.requesterId == request.auth.uid
+        && request.resource.data.tripId is string
+        && request.resource.data.requesterName is string
+        && request.resource.data.requesterUsername is string
+        && request.resource.data.status == "pending"
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly([
+          "tripId",
+          "requesterId",
+          "requesterName",
+          "requesterUsername",
+          "status",
+          "createdAt"
+        ])
+        && exists(tripPath(request.resource.data.tripId))
+        && tripCreator(request.resource.data.tripId) != request.auth.uid
+        && get(tripPath(request.resource.data.tripId)).data.status == "open"
+        && !isBlocked(
+          request.auth.uid,
+          tripCreator(request.resource.data.tripId)
+        );
+
+      allow update: if isSignedIn()
+        && tripCreator(resource.data.tripId) == request.auth.uid
+        && resource.data.status == "pending"
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["status", "updatedAt"])
+        && request.resource.data.updatedAt == request.time
+        && (
+
+          // NORMAL REJECTION
+          (
+            request.resource.data.status == "rejected"
+            && get(tripPath(resource.data.tripId)).data.status == "open"
+          )
+
+          ||
+
+          // ACCEPTANCE
+          (
+            request.resource.data.status == "accepted"
+            && get(tripPath(resource.data.tripId)).data.status == "open"
+            && existsAfter(
+              memberPath(
+                resource.data.tripId + "_" + resource.data.requesterId
+              )
+            )
+          )
+
+          ||
+
+          // AUTOMATIC CANCELLATION
+          (
+            request.resource.data.status == "cancelled"
+            && get(tripPath(resource.data.tripId)).data.status == "cancelled"
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // CONFIRMED TRIP MEMBERS
+    match /tripMembers/{memberId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.tripId is string
+        && request.resource.data.userId is string
+        && request.resource.data.displayName is string
+        && request.resource.data.username is string
+        && request.resource.data.role == "member"
+        && memberId ==
+          request.resource.data.tripId + "_" +
+          request.resource.data.userId
+        && get(
+          tripPath(request.resource.data.tripId)
+        ).data.creatorId == request.auth.uid
+        && getAfter(
+          requestPath(
+            request.resource.data.tripId + "_" +
+            request.resource.data.userId
+          )
+        ).data.status == "accepted"
+        && getAfter(
+          tripPath(request.resource.data.tripId)
+        ).data.confirmedMemberCount ==
+          get(
+            tripPath(request.resource.data.tripId)
+          ).data.get("confirmedMemberCount", 1) + 1
+        && getAfter(
+          tripPath(request.resource.data.tripId)
+        ).data.lastAcceptedUserId == request.resource.data.userId
+        && request.resource.data.joinedAt == request.time
+        && request.resource.data.keys().hasOnly([
+          "tripId",
+          "userId",
+          "displayName",
+          "username",
+          "role",
+          "joinedAt"
+        ]);
+
+      // MEMBER LEAVES OR ORGANISER REMOVES MEMBER
+      allow delete: if isSignedIn()
+        && (
+
+          // MEMBER LEAVES BEFORE THE FOUR-DAY DEADLINE
+          (
+            resource.data.userId == request.auth.uid
+            && resource.data.role == "member"
+            && get(
+              tripPath(resource.data.tripId)
+            ).data.status == "open"
+            && get(
+              tripPath(resource.data.tripId)
+            ).data.leaveDeadline is timestamp
+            && request.time <
+              get(
+                tripPath(resource.data.tripId)
+              ).data.leaveDeadline
+            && getAfter(
+              tripPath(resource.data.tripId)
+            ).data.confirmedMemberCount ==
+              get(
+                tripPath(resource.data.tripId)
+              ).data.get("confirmedMemberCount", 1) - 1
+            && getAfter(
+              tripPath(resource.data.tripId)
+            ).data.lastRemovedUserId == request.auth.uid
+          )
+
+          ||
+
+          // ORGANISER REMOVES MEMBER UNTIL TRIP STARTS
+          (
+            get(
+              tripPath(resource.data.tripId)
+            ).data.creatorId == request.auth.uid
+            && get(
+              tripPath(resource.data.tripId)
+            ).data.status == "open"
+            && get(
+              tripPath(resource.data.tripId)
+            ).data.leaveDeadline is timestamp
+            && request.time <
+              get(
+                tripPath(resource.data.tripId)
+              ).data.leaveDeadline + duration.value(4, "d")
+            && resource.data.role == "member"
+            && resource.data.userId is string
+            && resource.data.userId != request.auth.uid
+            && getAfter(
+              tripPath(resource.data.tripId)
+            ).data.confirmedMemberCount ==
+              get(
+                tripPath(resource.data.tripId)
+              ).data.get("confirmedMemberCount", 1) - 1
+            && getAfter(
+              tripPath(resource.data.tripId)
+            ).data.lastRemovedUserId == resource.data.userId
+          )
+        );
+
+      allow update: if false;
+    }
+
+    // REAL-TIME TRIP CHAT
+    match /tripMessages/{messageId} {
+      allow get, list: if isSignedIn()
+        && canAccessTripChat(resource.data.tripId);
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          "tripId",
+          "senderId",
+          "senderName",
+          "senderUsername",
+          "text",
+          "createdAt"
+        ])
+        && request.resource.data.tripId is string
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.senderName is string
+        && request.resource.data.senderUsername is string
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 2000
+        && request.resource.data.createdAt == request.time
+        && canAccessTripChat(request.resource.data.tripId)
+        && get(
+          tripPath(request.resource.data.tripId)
+        ).data.status != "cancelled"
+        && !isBlocked(
+          request.auth.uid,
+          get(tripPath(request.resource.data.tripId)).data.creatorId
+        );
+
+      allow update, delete: if false;
+    }
+
+    // USER BLOCKS
+    match /userBlocks/{blockId} {
+      allow get: if isSignedIn()
+        && (
+          resource.data.blockerId == request.auth.uid
+          || resource.data.blockedUserId == request.auth.uid
+        );
+
+      allow list: if isSignedIn()
+        && resource.data.blockerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          "blockerId",
+          "blockedUserId",
+          "createdAt"
+        ])
+        && request.resource.data.blockerId == request.auth.uid
+        && request.resource.data.blockedUserId is string
+        && request.resource.data.blockedUserId != request.auth.uid
+        && blockId ==
+          request.auth.uid + "_" + request.resource.data.blockedUserId
+        && request.resource.data.createdAt == request.time;
+
+      allow delete: if isSignedIn()
+        && resource.data.blockerId == request.auth.uid;
+
+      allow update: if false;
+    }
+
+    // USER REPORTS
+    match /userReports/{reportId} {
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          "reporterId",
+          "reportedUserId",
+          "reason",
+          "description",
+          "tripId",
+          "status",
+          "createdAt"
+        ])
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.reportedUserId is string
+        && request.resource.data.reportedUserId != request.auth.uid
+        && request.resource.data.reason in [
+          "Harassment or bullying",
+          "Fake profile or impersonation",
+          "Spam or scams",
+          "Inappropriate behaviour",
+          "Safety concern",
+          "Other"
+        ]
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 1000
+        && request.resource.data.tripId is string
+        && request.resource.data.status == "open"
+        && request.resource.data.createdAt == request.time;
+
+      allow read, update, delete: if false;
+    }
+  }
+}
