@@ -18,7 +18,7 @@ import {
 
 import { db } from "../firebase/firebase";
 
-// Calculate the UTC deadline: midnight four calendar days before startDate.
+// Calculate midnight UTC four calendar days before the trip.
 function getLeaveDeadline(startDate) {
   const [year, month, day] = startDate.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, day - 4));
@@ -58,10 +58,12 @@ export function listenToTrips(callback, onError) {
   return onSnapshot(
     tripsQuery,
     (snapshot) => {
-      callback(snapshot.docs.map((document) => ({
-        id: document.id,
-        ...document.data()
-      })));
+      callback(
+        snapshot.docs.map((document) => ({
+          id: document.id,
+          ...document.data()
+        }))
+      );
     },
     onError
   );
@@ -72,9 +74,11 @@ export function listenToTrip(tripId, callback, onError) {
   return onSnapshot(
     doc(db, "trips", tripId),
     (snapshot) => {
-      callback(snapshot.exists()
-        ? { id: snapshot.id, ...snapshot.data() }
-        : null);
+      callback(
+        snapshot.exists()
+          ? { id: snapshot.id, ...snapshot.data() }
+          : null
+      );
     },
     onError
   );
@@ -164,7 +168,10 @@ export function listenToJoinedTrips(userId, callback, onError) {
   const unsubscribe = onSnapshot(
     membershipsQuery,
     async (snapshot) => {
-      const memberships = snapshot.docs.map((document) => document.data());
+      const memberships = snapshot.docs.map((document) =>
+        document.data()
+      );
+
       const currentVersion = ++requestVersion;
 
       try {
@@ -197,7 +204,6 @@ export function listenToJoinedTrips(userId, callback, onError) {
 }
 
 // Listen to trips for which the user has submitted a join request.
-// This includes cancelled requests so applicants can see the outcome.
 export function listenToRequestedTrips(userId, callback, onError) {
   const requestsQuery = query(
     collection(db, "tripRequests"),
@@ -221,7 +227,10 @@ export function listenToRequestedTrips(userId, callback, onError) {
         const results = await Promise.all(
           requests.map(async (request) => {
             const trip = await getTrip(request.tripId);
-            return trip ? { ...trip, myRequestStatus: request.status } : null;
+
+            return trip
+              ? { ...trip, myRequestStatus: request.status }
+              : null;
           })
         );
 
@@ -289,13 +298,20 @@ export async function getMyTripRequest(tripId, userId) {
 }
 
 // Listen to the current user's request in real time.
-export function listenToMyTripRequest(tripId, userId, callback, onError) {
+export function listenToMyTripRequest(
+  tripId,
+  userId,
+  callback,
+  onError
+) {
   return onSnapshot(
     doc(db, "tripRequests", `${tripId}_${userId}`),
     (snapshot) => {
-      callback(snapshot.exists()
-        ? { id: snapshot.id, ...snapshot.data() }
-        : null);
+      callback(
+        snapshot.exists()
+          ? { id: snapshot.id, ...snapshot.data() }
+          : null
+      );
     },
     onError
   );
@@ -311,10 +327,12 @@ export function listenToTripRequests(tripId, callback, onError) {
   return onSnapshot(
     requestsQuery,
     (snapshot) => {
-      callback(snapshot.docs.map((document) => ({
-        id: document.id,
-        ...document.data()
-      })));
+      callback(
+        snapshot.docs.map((document) => ({
+          id: document.id,
+          ...document.data()
+        }))
+      );
     },
     onError
   );
@@ -330,17 +348,23 @@ export function listenToTripMembers(tripId, callback, onError) {
   return onSnapshot(
     membersQuery,
     (snapshot) => {
-      callback(snapshot.docs.map((document) => ({
-        id: document.id,
-        ...document.data()
-      })));
+      callback(
+        snapshot.docs.map((document) => ({
+          id: document.id,
+          ...document.data()
+        }))
+      );
     },
     onError
   );
 }
 
 // Accept a request using an atomic transaction.
-export async function acceptTripRequest(tripId, requestId, creatorId) {
+export async function acceptTripRequest(
+  tripId,
+  requestId,
+  creatorId
+) {
   const tripRef = doc(db, "trips", tripId);
   const requestRef = doc(db, "tripRequests", requestId);
 
@@ -404,7 +428,11 @@ export async function acceptTripRequest(tripId, requestId, creatorId) {
 }
 
 // Reject a request.
-export async function rejectTripRequest(tripId, requestId, creatorId) {
+export async function rejectTripRequest(
+  tripId,
+  requestId,
+  creatorId
+) {
   const tripRef = doc(db, "trips", tripId);
   const requestRef = doc(db, "tripRequests", requestId);
 
@@ -434,7 +462,7 @@ export async function rejectTripRequest(tripId, requestId, creatorId) {
   });
 }
 
-// Cancel a trip. First close it to new requests, then cancel pending requests.
+// Cancel a trip.
 export async function cancelTrip(tripId, creatorId) {
   const tripRef = doc(db, "trips", tripId);
 
@@ -461,7 +489,6 @@ export async function cancelTrip(tripId, creatorId) {
     });
   });
 
-  // Once the trip is cancelled, Firestore rules prevent new requests.
   const pendingQuery = query(
     collection(db, "tripRequests"),
     where("tripId", "==", tripId),
@@ -471,20 +498,21 @@ export async function cancelTrip(tripId, creatorId) {
   const pendingSnapshot = await getDocs(pendingQuery);
   const requests = pendingSnapshot.docs;
 
-  // Firestore batches support at most 500 writes.
   for (let i = 0; i < requests.length; i += 500) {
     const batch = writeBatch(db);
+
     requests.slice(i, i + 500).forEach((requestDoc) => {
       batch.update(requestDoc.ref, {
         status: "cancelled",
         updatedAt: serverTimestamp()
       });
     });
+
     await batch.commit();
   }
 }
 
-// A confirmed member can leave before the leave deadline.
+// A confirmed member can leave before the four-day deadline.
 export async function leaveTrip(tripId, userId) {
   const tripRef = doc(db, "trips", tripId);
   const memberRef = doc(db, "tripMembers", `${tripId}_${userId}`);
@@ -531,6 +559,87 @@ export async function leaveTrip(tripId, userId) {
     transaction.update(tripRef, {
       confirmedMemberCount: memberCount - 1,
       lastRemovedUserId: userId,
+      updatedAt: serverTimestamp()
+    });
+  });
+}
+
+// Organiser can remove a confirmed member until the trip starts.
+export async function removeTripMember(
+  tripId,
+  creatorId,
+  memberUserId
+) {
+  if (!tripId || !creatorId || !memberUserId) {
+    throw new Error("Trip or member information is missing.");
+  }
+
+  if (creatorId === memberUserId) {
+    throw new Error("The organiser cannot remove themselves.");
+  }
+
+  const tripRef = doc(db, "trips", tripId);
+  const memberRef = doc(
+    db,
+    "tripMembers",
+    `${tripId}_${memberUserId}`
+  );
+
+  await runTransaction(db, async (transaction) => {
+    const tripSnap = await transaction.get(tripRef);
+    const memberSnap = await transaction.get(memberRef);
+
+    if (!tripSnap.exists()) {
+      throw new Error("This trip no longer exists.");
+    }
+
+    if (!memberSnap.exists()) {
+      throw new Error("This user is not a confirmed member.");
+    }
+
+    const trip = tripSnap.data();
+    const member = memberSnap.data();
+
+    if (trip.creatorId !== creatorId) {
+      throw new Error("Only the trip organiser can remove members.");
+    }
+
+    if (trip.status !== "open") {
+      throw new Error("Members can only be removed from an open trip.");
+    }
+
+    if (
+      member.userId !== memberUserId ||
+      member.role !== "member"
+    ) {
+      throw new Error("This user is not a removable trip member.");
+    }
+
+    if (!trip.leaveDeadline) {
+      throw new Error("This trip is missing its removal deadline.");
+    }
+
+    // leaveDeadline is four days before the trip.
+    // Adding four days gives the trip's start-date midnight UTC.
+    const organiserRemovalDeadline =
+      trip.leaveDeadline.toMillis() +
+      4 * 24 * 60 * 60 * 1000;
+
+    if (Date.now() >= organiserRemovalDeadline) {
+      throw new Error("Members cannot be removed after the trip starts.");
+    }
+
+    const memberCount = trip.confirmedMemberCount ?? 1;
+
+    if (memberCount <= 1) {
+      throw new Error("There are no removable members in this trip.");
+    }
+
+    transaction.delete(memberRef);
+
+    transaction.update(tripRef, {
+      confirmedMemberCount: memberCount - 1,
+      lastRemovedUserId: memberUserId,
       updatedAt: serverTimestamp()
     });
   });
